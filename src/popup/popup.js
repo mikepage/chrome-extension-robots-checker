@@ -1,131 +1,375 @@
-const urlInput = document.getElementById('urlInput');
-const checkBtn = document.getElementById('checkBtn');
-const chainContainer = document.getElementById('chain');
-const emptyMsg = document.getElementById('empty');
-const hopTemplate = document.getElementById('hop-template');
+import { fetchRobotsTxt, checkUrl } from '../lib/robots-parser.js';
+import { analyzeHeaders } from '../lib/header-analyzer.js';
+import { checkAiBots, groupByCompany } from '../lib/ai-bots.js';
+import { parseDirectives } from '../lib/directives.js';
 
-let activeTabId = null;
+const urlDisplay = document.getElementById('urlDisplay');
+const gearBtn = document.getElementById('gearBtn');
+const settingsPanel = document.getElementById('settingsPanel');
+const loadingEl = document.getElementById('loading');
+const pageError = document.getElementById('pageError');
+const resultsEl = document.getElementById('results');
 
-// Load current tab domain and auto-check on open
-chrome.tabs.query({ active: true, currentWindow: true }, ([tab]) => {
-  if (tab?.url && /^https?:\/\//.test(tab.url)) {
-    const domain = new URL(tab.url).hostname;
-    urlInput.value = domain;
-    activeTabId = tab.id;
+// Section elements
+const robotsStatus = document.getElementById('robotsStatus');
+const robotsRule = document.getElementById('robotsRule');
+const robotsLink = document.getElementById('robotsLink');
+const robotsFullText = document.getElementById('robotsFullText');
+const metaPills = document.getElementById('metaPills');
+const metaSource = document.getElementById('metaSource');
+const xRobotsPills = document.getElementById('xRobotsPills');
+const xRobotsHeaders = document.getElementById('xRobotsHeaders');
+const canonicalStatus = document.getElementById('canonicalStatus');
+const canonicalDetails = document.getElementById('canonicalDetails');
+const aiGrid = document.getElementById('aiGrid');
 
-    // Auto-navigate to bare http domain to catch full redirect chain
-    checkBtn.disabled = true;
-    chainContainer.innerHTML = '<div class="loading">Following redirects...</div>';
-    chrome.runtime.sendMessage({ action: 'startCheck', tabId: tab.id, url: 'http://' + domain });
-  }
-});
+// State
+let currentUrl = '';
+let currentOrigin = '';
+let robotsTxtData = null; // { text, status, error }
+let pageData = null;      // { metaTags, htmlCanonical }
+let headerData = null;    // { xRobotsTag, canonicalUrl, allHeaders, error }
 
-// Listen for results from service worker
-chrome.runtime.onMessage.addListener((message) => {
-  if (message.action === 'redirectResults') {
-    renderChain(message.chain);
-  }
-});
+// --- Settings ---
 
-checkBtn.addEventListener('click', () => {
-  const input = urlInput.value.trim();
-  if (input) startCheck(input);
-});
-
-urlInput.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') {
-    const input = urlInput.value.trim();
-    if (input) startCheck(input);
-  }
-});
-
-async function startCheck(input) {
-  let domain;
-  try {
-    if (/^https?:\/\//i.test(input)) {
-      domain = new URL(input).hostname;
-    } else {
-      domain = new URL('http://' + input).hostname;
-    }
-  } catch { return; }
-
-  const url = 'http://' + domain;
-  urlInput.value = domain;
-
-  // Request permissions for all protocol/www variants of this domain
-  const origins = [`http://${domain}/*`, `https://${domain}/*`];
-  if (!domain.startsWith('www.')) {
-    origins.push(`http://www.${domain}/*`, `https://www.${domain}/*`);
-  } else {
-    const bare = domain.replace(/^www\./, '');
-    origins.push(`http://${bare}/*`, `https://${bare}/*`);
-  }
-
-  const granted = await chrome.permissions.request({ origins });
-  if (!granted) {
-    chainContainer.innerHTML = '<div class="hop"><div class="hop-header"><span class="hop-status error">denied</span></div><div class="hop-url">Permission denied - click Check Redirects again to allow.</div></div>';
-    return;
-  }
-
-  if (!activeTabId) {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    activeTabId = tab.id;
-  }
-
-  checkBtn.disabled = true;
-  chainContainer.innerHTML = '';
-  emptyMsg.classList.add('hidden');
-
-  const loading = document.createElement('div');
-  loading.className = 'loading';
-  loading.textContent = 'Following redirects...';
-  chainContainer.appendChild(loading);
-
-  // Tell service worker to navigate the tab and capture redirects
-  chrome.runtime.sendMessage({ action: 'startCheck', tabId: activeTabId, url });
+function getSelectedUA() {
+  return localStorage.getItem('robots-checker-ua') || 'Googlebot';
 }
 
-function renderChain(chain) {
-  chainContainer.innerHTML = '';
-  checkBtn.disabled = false;
+function initSettings() {
+  const saved = getSelectedUA();
+  const radio = document.querySelector(`input[name="ua"][value="${saved}"]`);
+  if (radio) radio.checked = true;
 
-  if (!chain || chain.length === 0) {
-    emptyMsg.classList.remove('hidden');
-    return;
-  }
-
-  if (chain.length === 1 && chain[0].status >= 200 && chain[0].status < 300) {
-    emptyMsg.classList.remove('hidden');
-    return;
-  }
-
-  chain.forEach((hop, i) => {
-    if (i > 0) {
-      const arrow = document.createElement('div');
-      arrow.className = 'arrow';
-      arrow.textContent = '\u2193';
-      chainContainer.appendChild(arrow);
-    }
-
-    const el = hopTemplate.content.firstElementChild.cloneNode(true);
-    const statusEl = el.querySelector('.hop-status');
-    const typeEl = el.querySelector('.hop-type');
-    const urlEl = el.querySelector('.hop-url');
-
-    const status = hop.status;
-    statusEl.textContent = typeof status === 'number' ? status : status;
-
-    if (typeof status === 'number' && status >= 300 && status < 400) {
-      statusEl.classList.add('redirect');
-    } else if (typeof status === 'number' && status >= 200 && status < 300) {
-      statusEl.classList.add('ok');
-    } else {
-      statusEl.classList.add('error');
-    }
-
-    typeEl.textContent = hop.type || '';
-    urlEl.textContent = hop.url;
-
-    chainContainer.appendChild(el);
+  document.querySelectorAll('input[name="ua"]').forEach((r) => {
+    r.addEventListener('change', () => {
+      localStorage.setItem('robots-checker-ua', r.value);
+      renderRobotsSection();
+      renderMetaSection();
+    });
   });
 }
+
+// --- Section toggle ---
+
+document.querySelectorAll('.section-header[data-toggle]').forEach((header) => {
+  header.addEventListener('click', () => {
+    header.classList.toggle('collapsed');
+  });
+});
+
+// --- Gear toggle ---
+
+gearBtn.addEventListener('click', () => {
+  settingsPanel.classList.toggle('hidden');
+});
+
+// --- Main ---
+
+async function init() {
+  initSettings();
+
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tab?.url || !/^https?:\/\//.test(tab.url)) {
+    loadingEl.classList.add('hidden');
+    pageError.textContent = 'Cannot analyze this page';
+    pageError.classList.remove('hidden');
+    return;
+  }
+
+  currentUrl = tab.url;
+  currentOrigin = new URL(tab.url).origin;
+  urlDisplay.textContent = currentUrl;
+  urlDisplay.title = currentUrl;
+
+  // Gather all data in parallel
+  const [robotsResult, headerResult, pageResult] = await Promise.all([
+    fetchRobotsTxt(currentOrigin),
+    analyzeHeaders(currentUrl),
+    injectPageAnalyzer(tab.id),
+  ]);
+
+  robotsTxtData = robotsResult;
+  headerData = headerResult;
+  pageData = pageResult;
+
+  loadingEl.classList.add('hidden');
+  resultsEl.classList.remove('hidden');
+
+  renderRobotsSection();
+  renderMetaSection();
+  renderXRobotsSection();
+  renderCanonicalSection();
+  renderAiSection();
+}
+
+async function injectPageAnalyzer(tabId) {
+  try {
+    const results = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: () => {
+        const metaTags = [];
+        document.querySelectorAll('meta[name]').forEach((el) => {
+          const name = el.getAttribute('name').toLowerCase();
+          if (['robots', 'googlebot', 'googlebot-news', 'bingbot', 'slurp'].includes(name)) {
+            metaTags.push({
+              name: el.getAttribute('name'),
+              content: el.getAttribute('content') || '',
+              html: el.outerHTML,
+            });
+          }
+        });
+        const canonicalEl = document.querySelector('link[rel="canonical"]');
+        const htmlCanonical = canonicalEl ? canonicalEl.getAttribute('href') : null;
+        return { metaTags, htmlCanonical };
+      },
+    });
+    return results[0]?.result || { metaTags: [], htmlCanonical: null };
+  } catch {
+    return { metaTags: [], htmlCanonical: null, error: 'Could not read page content' };
+  }
+}
+
+// --- Render: Robots.txt ---
+
+function renderRobotsSection() {
+  const ua = getSelectedUA();
+
+  if (robotsTxtData.error) {
+    robotsStatus.textContent = 'Error';
+    robotsStatus.className = 'status-badge neutral';
+    robotsRule.textContent = 'Could not fetch robots.txt';
+    robotsRule.classList.add('empty');
+    robotsLink.classList.add('hidden');
+    return;
+  }
+
+  if (!robotsTxtData.text) {
+    robotsStatus.textContent = 'No file';
+    robotsStatus.className = 'status-badge neutral';
+    robotsRule.textContent = 'No robots.txt found';
+    robotsRule.classList.add('empty');
+    robotsLink.href = `${currentOrigin}/robots.txt`;
+    return;
+  }
+
+  const urlPath = new URL(currentUrl).pathname + new URL(currentUrl).search;
+  const result = checkUrl(robotsTxtData.text, ua, urlPath);
+
+  robotsStatus.textContent = result.allowed ? 'Allowed' : 'Disallowed';
+  robotsStatus.className = `status-badge ${result.allowed ? 'allowed' : 'disallowed'}`;
+
+  if (result.matchingRule) {
+    robotsRule.textContent = `${result.matchingRule.type}: ${result.matchingRule.path}`;
+    robotsRule.classList.remove('empty');
+  } else {
+    robotsRule.textContent = 'No specific rule (allowed by default)';
+    robotsRule.classList.add('empty');
+  }
+
+  robotsLink.href = `${currentOrigin}/robots.txt`;
+  robotsLink.classList.remove('hidden');
+
+  // Full robots.txt with highlighting
+  const lines = robotsTxtData.text.split('\n');
+  robotsFullText.innerHTML = '';
+  lines.forEach((line, i) => {
+    const lineNum = i + 1;
+    const span = document.createElement('span');
+    span.textContent = line + '\n';
+    if (result.matchingRule && lineNum === result.matchingRule.line) {
+      span.className = 'highlight';
+    }
+    robotsFullText.appendChild(span);
+  });
+
+  // Scroll highlighted line into view when details opened
+  const details = robotsFullText.closest('details');
+  details.addEventListener('toggle', () => {
+    if (details.open) {
+      const hl = robotsFullText.querySelector('.highlight');
+      if (hl) hl.scrollIntoView({ block: 'center' });
+    }
+  }, { once: false });
+}
+
+// --- Render: Meta Robots ---
+
+function renderMetaSection() {
+  const ua = getSelectedUA().toLowerCase();
+  metaPills.innerHTML = '';
+  metaSource.textContent = '';
+
+  if (!pageData || pageData.error) {
+    metaPills.innerHTML = '<span class="text-muted">Could not read page content</span>';
+    return;
+  }
+
+  // Filter tags relevant to selected UA: "robots" applies to all, plus agent-specific
+  const relevant = pageData.metaTags.filter(
+    (t) => t.name.toLowerCase() === 'robots' || t.name.toLowerCase() === ua
+  );
+
+  if (relevant.length === 0) {
+    metaPills.innerHTML = '<span class="text-muted">No meta robots tags found</span>';
+    return;
+  }
+
+  // Collect all directives
+  const allDirectives = [];
+  relevant.forEach((tag) => {
+    allDirectives.push(...parseDirectives(tag.content));
+  });
+
+  allDirectives.forEach(({ directive, color }) => {
+    const pill = document.createElement('span');
+    pill.className = `pill ${color}`;
+    pill.textContent = directive;
+    metaPills.appendChild(pill);
+  });
+
+  // Show raw HTML
+  metaSource.textContent = pageData.metaTags.map((t) => t.html).join('\n');
+}
+
+// --- Render: X-Robots-Tag ---
+
+function renderXRobotsSection() {
+  xRobotsPills.innerHTML = '';
+  xRobotsHeaders.innerHTML = '';
+
+  if (headerData.error) {
+    xRobotsPills.innerHTML = '<span class="text-muted">Could not fetch headers</span>';
+    return;
+  }
+
+  if (headerData.xRobotsTag.length === 0) {
+    xRobotsPills.innerHTML = '<span class="text-muted">No X-Robots-Tag header found</span>';
+  } else {
+    headerData.xRobotsTag.forEach((value) => {
+      parseDirectives(value).forEach(({ directive, color }) => {
+        const pill = document.createElement('span');
+        pill.className = `pill ${color}`;
+        pill.textContent = directive;
+        xRobotsPills.appendChild(pill);
+      });
+    });
+  }
+
+  // Full headers with X-Robots-Tag highlighted
+  headerData.allHeaders.forEach(([key, value]) => {
+    const line = `${key}: ${value}\n`;
+    const span = document.createElement('span');
+    span.textContent = line;
+    if (key.toLowerCase() === 'x-robots-tag') {
+      span.className = 'highlight';
+    }
+    xRobotsHeaders.appendChild(span);
+  });
+}
+
+// --- Render: Canonical ---
+
+function renderCanonicalSection() {
+  canonicalDetails.innerHTML = '';
+
+  const htmlCanonical = pageData?.htmlCanonical || null;
+  const httpCanonical = headerData?.canonicalUrl || null;
+
+  if (!htmlCanonical && !httpCanonical) {
+    canonicalStatus.textContent = 'None';
+    canonicalStatus.className = 'status-badge neutral';
+    canonicalDetails.innerHTML = '<span class="text-muted">No canonical tag found</span>';
+    return;
+  }
+
+  // Normalize for comparison
+  const normalize = (url) => {
+    try {
+      return new URL(url, currentUrl).href;
+    } catch {
+      return url;
+    }
+  };
+
+  const canonicals = [];
+  if (htmlCanonical) canonicals.push({ source: 'HTML', url: normalize(htmlCanonical) });
+  if (httpCanonical) canonicals.push({ source: 'HTTP', url: normalize(httpCanonical) });
+
+  const currentNorm = normalize(currentUrl);
+  const hasMismatch = canonicals.some((c) => c.url !== currentNorm);
+  const hasConflict = canonicals.length === 2 && canonicals[0].url !== canonicals[1].url;
+
+  if (hasMismatch || hasConflict) {
+    canonicalStatus.textContent = 'Mismatch';
+    canonicalStatus.className = 'status-badge mismatch';
+  } else {
+    canonicalStatus.textContent = 'Match';
+    canonicalStatus.className = 'status-badge match';
+  }
+
+  // Current URL row
+  const currentRow = document.createElement('div');
+  currentRow.className = 'canonical-row';
+  currentRow.innerHTML = `<span class="canonical-source">Page</span><span class="canonical-url">${escapeHtml(currentUrl)}</span>`;
+  canonicalDetails.appendChild(currentRow);
+
+  canonicals.forEach(({ source, url }) => {
+    const row = document.createElement('div');
+    row.className = 'canonical-row';
+    row.innerHTML = `<span class="canonical-source">${source}</span><span class="canonical-url">${escapeHtml(url)}</span>`;
+    canonicalDetails.appendChild(row);
+  });
+}
+
+// --- Render: AI Bots ---
+
+function renderAiSection() {
+  aiGrid.innerHTML = '';
+
+  if (!robotsTxtData.text) {
+    aiGrid.innerHTML = '<span class="text-muted">No robots.txt to check</span>';
+    return;
+  }
+
+  const results = checkAiBots(robotsTxtData.text);
+  const companies = groupByCompany(results);
+
+  companies.forEach(({ company, bots, blockedCount, totalCount }) => {
+    const card = document.createElement('div');
+    card.className = 'ai-company';
+
+    const header = document.createElement('div');
+    header.className = 'ai-company-header';
+    header.innerHTML = `
+      <span class="ai-company-name">${escapeHtml(company)}</span>
+      <span class="ai-company-summary">${blockedCount}/${totalCount} blocked</span>
+    `;
+    card.appendChild(header);
+
+    bots.forEach((bot) => {
+      const row = document.createElement('div');
+      row.className = 'ai-bot-row';
+      row.innerHTML = `
+        <span class="ai-bot-name">${escapeHtml(bot.name)}</span>
+        <span class="ai-bot-type">${escapeHtml(bot.type)}</span>
+        <span class="ai-bot-status ${bot.blocked ? 'blocked' : 'allowed-bot'}">${bot.blocked ? 'Blocked' : 'Allowed'}</span>
+      `;
+      card.appendChild(row);
+    });
+
+    aiGrid.appendChild(card);
+  });
+}
+
+// --- Utilities ---
+
+function escapeHtml(str) {
+  const div = document.createElement('div');
+  div.textContent = str;
+  return div.innerHTML;
+}
+
+// --- Boot ---
+
+init();
