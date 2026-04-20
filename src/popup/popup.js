@@ -183,10 +183,19 @@ function renderRobotsSection() {
     robotsFullText.appendChild(span);
   });
 
-  // Scroll highlighted line into view when details opened
+  // Scroll relevant user-agent block into view when details opened
   const details = robotsFullText.closest('details');
   details.addEventListener('toggle', () => {
     if (details.open) {
+      // Find the user-agent line for the matched group and scroll to it
+      if (result.group) {
+        const uaLine = findGroupStartLine(robotsTxtData.text, result.group);
+        if (uaLine) {
+          const spans = robotsFullText.querySelectorAll('span');
+          if (spans[uaLine - 1]) spans[uaLine - 1].scrollIntoView({ block: 'start' });
+          return;
+        }
+      }
       const hl = robotsFullText.querySelector('.highlight');
       if (hl) hl.scrollIntoView({ block: 'center' });
     }
@@ -277,8 +286,18 @@ function renderCanonicalSection() {
   const httpCanonical = headerData?.canonicalUrl || null;
 
   if (!htmlCanonical && !httpCanonical) {
+    const hasError = pageData?.error || headerData?.error;
+    if (hasError) {
+      canonicalStatus.textContent = 'Error';
+      canonicalStatus.className = 'status-badge neutral';
+      const msgs = [];
+      if (pageData?.error) msgs.push('Could not read page content');
+      if (headerData?.error) msgs.push('Could not fetch headers');
+      canonicalDetails.innerHTML = `<span class="text-muted">${msgs.join('. ')}</span>`;
+      return;
+    }
     canonicalStatus.textContent = 'None';
-    canonicalStatus.className = 'status-badge neutral';
+    canonicalStatus.className = 'status-badge match';
     canonicalDetails.innerHTML = '<span class="text-muted">No canonical tag found</span>';
     return;
   }
@@ -363,6 +382,18 @@ function renderAiSection() {
 }
 
 // --- Utilities ---
+
+function findGroupStartLine(robotsTxt, group) {
+  const lines = robotsTxt.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const stripped = lines[i].replace(/#.*$/, '').trim().toLowerCase();
+    const match = stripped.match(/^user-agent:\s*(.*)$/);
+    if (match && group.agents.includes(match[1].trim())) {
+      return i + 1;
+    }
+  }
+  return null;
+}
 
 function escapeHtml(str) {
   const div = document.createElement('div');

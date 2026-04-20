@@ -29,6 +29,7 @@ export function parseRobotsTxt(text) {
   const lines = text.split('\n');
   const groups = [];
   let current = null;
+  let inRules = false;
 
   for (let i = 0; i < lines.length; i++) {
     const raw = lines[i];
@@ -42,9 +43,11 @@ export function parseRobotsTxt(text) {
     const value = match[2].trim();
 
     if (directive === 'user-agent') {
-      if (current && current.rules.length > 0) {
+      // Start new group if current group already has rules/directives
+      if (current && inRules) {
         groups.push(current);
         current = null;
+        inRules = false;
       }
       if (!current) {
         current = { agents: [], rules: [] };
@@ -52,6 +55,9 @@ export function parseRobotsTxt(text) {
       current.agents.push(value.toLowerCase());
     } else if ((directive === 'allow' || directive === 'disallow') && current) {
       current.rules.push({ type: directive, path: value, line: i + 1 });
+      inRules = true;
+    } else if (current) {
+      inRules = true;
     }
   }
 
@@ -115,16 +121,8 @@ export function checkPath(group, urlPath) {
   let bestLength = -1;
 
   for (const rule of group.rules) {
-    if (rule.path === '') {
-      // Empty disallow means allow all
-      if (rule.type === 'disallow') {
-        if (bestLength < 0) {
-          bestMatch = rule;
-          bestLength = 0;
-        }
-      }
-      continue;
-    }
+    // Empty disallow means allow all — skip it entirely
+    if (rule.path === '') continue;
 
     const regex = patternToRegex(rule.path);
     if (regex.test(urlPath)) {

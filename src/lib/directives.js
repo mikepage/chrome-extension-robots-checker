@@ -3,7 +3,7 @@
  */
 
 const RED = ['noindex', 'nofollow', 'none'];
-const GREEN = ['index', 'follow', 'all'];
+const GREEN = ['index', 'follow'];
 // Everything else is amber
 
 /**
