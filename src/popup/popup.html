@@ -1,0 +1,24 @@
+<!doctype html>
+<html>
+  <head>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <div class="url-bar">
+      <input id="urlInput" type="text" placeholder="Enter URL..." spellcheck="false" />
+      <button id="checkBtn" class="check-btn">Check Redirects</button>
+    </div>
+    <div id="chain" class="chain"></div>
+    <div id="empty" class="empty hidden">No redirects - URL resolved directly.</div>
+    <template id="hop-template">
+      <div class="hop">
+        <div class="hop-header">
+          <span class="hop-status"></span>
+          <span class="hop-type"></span>
+        </div>
+        <div class="hop-url"></div>
+      </div>
+    </template>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>
