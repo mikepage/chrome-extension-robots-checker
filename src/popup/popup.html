@@ -1,105 +1,16 @@
-<!doctype html>
-<html>
-  <head>
-    <link rel="stylesheet" href="popup.css" />
-  </head>
-  <body>
-    <!-- Header -->
-    <div class="header">
-      <div class="url-display" id="urlDisplay" title=""></div>
-      <button class="gear-btn" id="gearBtn" title="Settings">&#9881;</button>
-    </div>
-
-    <!-- Settings panel (hidden by default) -->
-    <div id="settingsPanel" class="settings-panel hidden">
-      <div class="settings-title">User-Agent</div>
-      <label class="radio-label"><input type="radio" name="ua" value="Googlebot" checked /> Googlebot</label>
-      <label class="radio-label"><input type="radio" name="ua" value="Googlebot-News" /> Googlebot News</label>
-      <label class="radio-label"><input type="radio" name="ua" value="Bingbot" /> Bingbot</label>
-      <label class="radio-label"><input type="radio" name="ua" value="Slurp" /> Yahoo (Slurp)</label>
-    </div>
-
-    <!-- Loading state -->
-    <div id="loading" class="loading">Analyzing page...</div>
-
-    <!-- Error state for non-HTTP pages -->
-    <div id="pageError" class="page-error hidden"></div>
-
-    <!-- Results container (hidden until data loaded) -->
-    <div id="results" class="results hidden">
-
-      <!-- Robots.txt -->
-      <div class="section" id="robotsSection">
-        <div class="section-header" data-toggle="robotsBody">
-          <span class="section-title">Robots.txt</span>
-          <span class="status-badge" id="robotsStatus"></span>
-          <span class="toggle-arrow">&#9660;</span>
-        </div>
-        <div class="section-body" id="robotsBody">
-          <div id="robotsRule" class="rule-display"></div>
-          <a id="robotsLink" class="view-link" target="_blank" rel="noopener">View live robots.txt</a>
-          <details class="expandable">
-            <summary>Full robots.txt</summary>
-            <pre class="code-block" id="robotsFullText"></pre>
-          </details>
-        </div>
-      </div>
-
-      <!-- Meta Robots -->
-      <div class="section" id="metaSection">
-        <div class="section-header" data-toggle="metaBody">
-          <span class="section-title">Meta Robots</span>
-          <span class="toggle-arrow">&#9660;</span>
-        </div>
-        <div class="section-body" id="metaBody">
-          <div id="metaPills" class="pills"></div>
-          <details class="expandable">
-            <summary>HTML source</summary>
-            <pre class="code-block" id="metaSource"></pre>
-          </details>
-        </div>
-      </div>
-
-      <!-- X-Robots-Tag -->
-      <div class="section" id="xRobotsSection">
-        <div class="section-header" data-toggle="xRobotsBody">
-          <span class="section-title">X-Robots-Tag</span>
-          <span class="toggle-arrow">&#9660;</span>
-        </div>
-        <div class="section-body" id="xRobotsBody">
-          <div id="xRobotsPills" class="pills"></div>
-          <details class="expandable">
-            <summary>HTTP headers</summary>
-            <pre class="code-block" id="xRobotsHeaders"></pre>
-          </details>
-        </div>
-      </div>
-
-      <!-- Canonical -->
-      <div class="section" id="canonicalSection">
-        <div class="section-header" data-toggle="canonicalBody">
-          <span class="section-title">Canonical</span>
-          <span class="status-badge" id="canonicalStatus"></span>
-          <span class="toggle-arrow">&#9660;</span>
-        </div>
-        <div class="section-body" id="canonicalBody">
-          <div id="canonicalDetails"></div>
-        </div>
-      </div>
-
-      <!-- AI Bots -->
-      <div class="section" id="aiSection">
-        <div class="section-header" data-toggle="aiBody">
-          <span class="section-title">AI Bots</span>
-          <span class="toggle-arrow">&#9660;</span>
-        </div>
-        <div class="section-body" id="aiBody">
-          <div id="aiGrid" class="ai-grid"></div>
-        </div>
-      </div>
-
-    </div>
-
-    <script type="module" src="popup.js"></script>
-  </body>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Robots Checker</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <select id="bot" aria-label="Crawler"></select>
+    <button id="refresh" title="Fetch robots.txt again">Refresh</button>
+  </header>
+  <main id="out"><p class="muted">Checking…</p></main>
+  <script type="module" src="popup.js"></script>
+</body>
 </html>

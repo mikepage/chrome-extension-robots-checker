@@ -1,12 +1,25 @@
 {
   "name": "Robots Checker",
-  "description": "Analyze robots.txt, meta robots, X-Robots-Tag, canonical tags, and AI bot exclusions",
-  "version": "1.0",
+  "description": "Shows whether a page is crawlable and indexable: robots.txt, meta robots, X-Robots-Tag, canonical and nofollow links.",
+  "version": "2.0",
   "manifest_version": 3,
   "author": "mikepagenl",
-  "permissions": ["activeTab", "scripting"],
+  "permissions": ["storage", "webRequest", "webNavigation", "scripting"],
+  "host_permissions": ["<all_urls>"],
+  "background": {
+    "service_worker": "src/background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["src/content.js"],
+      "run_at": "document_idle"
+    }
+  ],
   "action": {
     "default_popup": "src/popup/popup.html",
+    "default_title": "Robots Checker",
     "default_icon": {
       "16": "/images/icon16.png",
       "32": "/images/icon32.png",

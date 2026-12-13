@@ -1,26 +1,29 @@
 # Robots Checker
 
-A Chrome extension that analyzes robots directives for the current page. Built for developers and SEO professionals who need to quickly inspect how search engines see a URL.
+A Chrome extension that shows whether the current page is crawlable and indexable, for the crawler you pick. Built for developers and SEO professionals who need to see how search engines and AI crawlers treat a URL.
 
 ## Features
 
+### Badge on every page
+The toolbar icon shows the verdict as you browse, without opening the popup: ✓ green (crawlable and indexable), ! amber (noindex, nofollow, a non-2xx status, or a canonical pointing elsewhere), ✕ red (blocked by robots.txt). Hover over the icon to see the reasons.
+
 ### Robots.txt
-Shows whether the current URL is allowed or disallowed by robots.txt for the selected user-agent. Displays the specific matching rule, with the full robots.txt expandable and the matching line highlighted. Link to view the live robots.txt file.
+Allowed or disallowed for the selected crawler, with the user-agent group and the exact rule that decided it (line number). The full robots.txt is shown with the deciding line highlighted, plus the sitemaps it lists. Parsing follows RFC 9309 and Google's documented behaviour: longest match wins, allow wins a tie, `*` and `$` wildcards, groups for the same agent merged, `Googlebot/2.1`-style tokens, percent-encoded paths, 4xx = allow all, 5xx/429 = disallow all.
 
 ### Meta Robots
-Reads all `<meta name="robots">` tags (and agent-specific variants like `googlebot`). Directives are color-coded: green for `index`/`follow`, red for `noindex`/`nofollow`/`none`, amber for informational directives like `nosnippet` or `max-snippet`. Raw HTML shown for reference.
+`<meta name="robots">` plus the crawler's own meta name (`googlebot`, `bingbot`, …).
 
 ### X-Robots-Tag
-Detects `X-Robots-Tag` HTTP response headers with the same color-coded directive display. Full HTTP headers shown with the relevant lines highlighted.
+Read from the real response of the page you're on, not a separate request, including agent-specific values like `googlebot: noindex`. Shows the HTTP status and the redirect chain that led to the page.
 
 ### Canonical
-Checks canonical from both HTML `<link rel="canonical">` and HTTP `Link` header. Flags mismatches between the current URL and canonical URL (amber), or conflicts between HTML and HTTP canonical sources.
+From both `<link rel="canonical">` and the HTTP `Link` header, compared with the current URL. Flags a canonical that points elsewhere or several different canonicals.
 
-### AI Bots
-Checks robots.txt for 14 AI bots across 6 companies (OpenAI, Anthropic, Google, Perplexity, Meta, Apple), covering training, search, and browsing access types. Shows blocked/allowed status per bot with company-level summaries.
+### Nofollow links
+Counts links with `rel="nofollow"`, `ugc` or `sponsored`, and outlines them on the page with one click.
 
-### User-Agent Selection
-Switch between Googlebot, Googlebot News, Bingbot, and Yahoo (Slurp) to see how different search engines are treated by the site's robots directives.
+### Crawlers
+Googlebot (and -Image, -News), Bingbot, DuckDuckBot, YandexBot, Applebot, and AI crawlers: GPTBot, OAI-SearchBot, ChatGPT-User, ClaudeBot, Claude-SearchBot, Claude-User, PerplexityBot, Meta-ExternalAgent, Google-Extended, Applebot-Extended, or any crawler (`*`). Add more in `src/lib/bots.js`.
 
 ## Install from source
 
@@ -33,30 +36,41 @@ Switch between Googlebot, Googlebot News, Bingbot, and Yahoo (Slurp) to see how 
 
 | Permission | Purpose |
 |---|---|
-| `activeTab` | Read current tab URL, temporary host access to fetch robots.txt and headers |
-| `scripting` | Inject script to read meta robots and canonical tags from the page DOM |
-
-No other permissions required. No background scripts, no persistent monitoring.
+| `<all_urls>` host access | Fetch robots.txt for the site you're on, and read the response headers of the pages you visit |
+| `webRequest` | Read X-Robots-Tag, Link and status of the page's own response, and its redirects |
+| `webNavigation` | Re-check single-page apps when the URL changes without a page load |
+| `scripting` | Read meta robots and canonical tags in tabs that were open before the extension was installed |
+| `storage` | Remember the selected crawler; cache robots.txt for 5 minutes per site |
 
 ## Project structure
 
 ```
 manifest.json
 src/
-  popup/
-    popup.html          Popup UI layout
-    popup.css           Styles
-    popup.js            Main orchestrator
+  background.js       Captures response headers, fetches robots.txt, sets the badge
+  content.js          Reads meta robots, canonical and nofollow links from the page
+  popup/              Popup UI
   lib/
-    robots-parser.js    Robots.txt fetch, parse, rule matching (RFC 9309)
-    header-analyzer.js  HEAD request for X-Robots-Tag and canonical headers
-    ai-bots.js          AI bot definitions and robots.txt checking
-    directives.js       RAG classification for robots directives
+    robots.js         robots.txt parsing and matching (RFC 9309)
+    directives.js     Meta robots, X-Robots-Tag and Link header parsing
+    bots.js           Crawler definitions
+test/                 node --test unit tests
+store/                Chrome Web Store screenshots
+```
+
+## Development
+
+```bash
+npm test
+```
+
+```bash
+./build.sh
 ```
 
 ## Privacy
 
-This extension does not collect, transmit, or store any user data. All analysis happens locally in the popup when you click the extension icon. See [PRIVACY.md](PRIVACY.md) for full details.
+This extension does not collect or transmit any user data. Everything runs locally in your browser. See [PRIVACY.md](PRIVACY.md).
 
 ## License
 

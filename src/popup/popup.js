@@ -1,406 +1,149 @@
-import { fetchRobotsTxt, checkUrl } from '../lib/robots-parser.js';
-import { analyzeHeaders } from '../lib/header-analyzer.js';
-import { checkAiBots, groupByCompany } from '../lib/ai-bots.js';
-import { parseDirectives } from '../lib/directives.js';
+import { BOTS, DEFAULT_BOT } from '../lib/bots.js';
 
-const urlDisplay = document.getElementById('urlDisplay');
-const gearBtn = document.getElementById('gearBtn');
-const settingsPanel = document.getElementById('settingsPanel');
-const loadingEl = document.getElementById('loading');
-const pageError = document.getElementById('pageError');
-const resultsEl = document.getElementById('results');
+const $ = (sel) => document.querySelector(sel);
+const out = $('#out');
+const botSelect = $('#bot');
 
-// Section elements
-const robotsStatus = document.getElementById('robotsStatus');
-const robotsRule = document.getElementById('robotsRule');
-const robotsLink = document.getElementById('robotsLink');
-const robotsFullText = document.getElementById('robotsFullText');
-const metaPills = document.getElementById('metaPills');
-const metaSource = document.getElementById('metaSource');
-const xRobotsPills = document.getElementById('xRobotsPills');
-const xRobotsHeaders = document.getElementById('xRobotsHeaders');
-const canonicalStatus = document.getElementById('canonicalStatus');
-const canonicalDetails = document.getElementById('canonicalDetails');
-const aiGrid = document.getElementById('aiGrid');
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const VERDICT_TEXT = { ok: 'Crawlable and indexable', warning: 'Crawlable, with warnings', blocked: 'Blocked for this crawler' };
 
-// State
-let currentUrl = '';
-let currentOrigin = '';
-let robotsTxtData = null; // { text, status, error }
-let pageData = null;      // { metaTags, htmlCanonical }
-let headerData = null;    // { xRobotsTag, canonicalUrl, allHeaders, error }
-
-// --- Settings ---
-
-function getSelectedUA() {
-  return localStorage.getItem('robots-checker-ua') || 'Googlebot';
-}
-
-function initSettings() {
-  const saved = getSelectedUA();
-  const radio = document.querySelector(`input[name="ua"][value="${saved}"]`);
-  if (radio) radio.checked = true;
-
-  document.querySelectorAll('input[name="ua"]').forEach((r) => {
-    r.addEventListener('change', () => {
-      localStorage.setItem('robots-checker-ua', r.value);
-      renderRobotsSection();
-      renderMetaSection();
-    });
-  });
-}
-
-// --- Section toggle ---
-
-document.querySelectorAll('.section-header[data-toggle]').forEach((header) => {
-  header.addEventListener('click', () => {
-    header.classList.toggle('collapsed');
-  });
-});
-
-// --- Gear toggle ---
-
-gearBtn.addEventListener('click', () => {
-  settingsPanel.classList.toggle('hidden');
-});
-
-// --- Main ---
+let tab;
 
 async function init() {
-  initSettings();
+  [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const { bot = DEFAULT_BOT } = await chrome.storage.sync.get('bot');
+  botSelect.innerHTML = BOTS.map((b) => `<option value="${b.id}"${b.id === bot ? ' selected' : ''}>${esc(b.label)}</option>`).join('');
+  botSelect.addEventListener('change', async () => {
+    await chrome.storage.sync.set({ bot: botSelect.value });
+    run(false);
+  });
+  $('#refresh').addEventListener('click', () => run(true));
 
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (!tab?.url || !/^https?:\/\//.test(tab.url)) {
-    loadingEl.classList.add('hidden');
-    pageError.textContent = 'Cannot analyze this page';
-    pageError.classList.remove('hidden');
+  if (!tab?.url || !/^https?:/.test(tab.url)) {
+    out.innerHTML = '<p class="muted">Only http and https pages can be checked.</p>';
     return;
   }
-
-  currentUrl = tab.url;
-  currentOrigin = new URL(tab.url).origin;
-  urlDisplay.textContent = currentUrl;
-  urlDisplay.title = currentUrl;
-
-  // Gather all data in parallel
-  const [robotsResult, headerResult, pageResult] = await Promise.all([
-    fetchRobotsTxt(currentOrigin),
-    analyzeHeaders(currentUrl),
-    injectPageAnalyzer(tab.id),
-  ]);
-
-  robotsTxtData = robotsResult;
-  headerData = headerResult;
-  pageData = pageResult;
-
-  loadingEl.classList.add('hidden');
-  resultsEl.classList.remove('hidden');
-
-  renderRobotsSection();
-  renderMetaSection();
-  renderXRobotsSection();
-  renderCanonicalSection();
-  renderAiSection();
+  run(false);
 }
 
-async function injectPageAnalyzer(tabId) {
-  try {
-    const results = await chrome.scripting.executeScript({
-      target: { tabId },
-      func: () => {
-        const metaTags = [];
-        document.querySelectorAll('meta[name]').forEach((el) => {
-          const name = el.getAttribute('name').toLowerCase();
-          if (['robots', 'googlebot', 'googlebot-news', 'bingbot', 'slurp'].includes(name)) {
-            metaTags.push({
-              name: el.getAttribute('name'),
-              content: el.getAttribute('content') || '',
-              html: el.outerHTML,
-            });
-          }
-        });
-        const canonicalEl = document.querySelector('link[rel="canonical"]');
-        const htmlCanonical = canonicalEl ? canonicalEl.getAttribute('href') : null;
-        return { metaTags, htmlCanonical };
-      },
-    });
-    return results[0]?.result || { metaTags: [], htmlCanonical: null };
-  } catch {
-    return { metaTags: [], htmlCanonical: null, error: 'Could not read page content' };
+async function run(refresh) {
+  out.innerHTML = '<p class="muted">Checking…</p>';
+  const res = await chrome.runtime.sendMessage({ type: 'analyze', tabId: tab.id, botId: botSelect.value, refresh });
+  if (res?.error) {
+    out.innerHTML = `<p class="muted">Could not check this page: ${esc(res.error)}</p>`;
+    return;
   }
+  const r = res.report;
+  const robots = await chrome.runtime.sendMessage({ type: 'robotsText', origin: new URL(r.url).origin });
+  render(r, robots);
 }
 
-// --- Render: Robots.txt ---
+function render(r, robots) {
+  out.innerHTML = [
+    `<div class="verdict ${r.verdict}">${VERDICT_TEXT[r.verdict]}</div>`,
+    r.reasons.length ? `<ul class="reasons">${r.reasons.map((x) => `<li class="${x.level}">${esc(x.text)}</li>`).join('')}</ul>` : '',
+    robotsSection(r, robots),
+    metaSection(r),
+    headerSection(r),
+    canonicalSection(r),
+    linksSection(r),
+  ].join('');
 
-function renderRobotsSection() {
-  const ua = getSelectedUA();
+  $('#highlight')?.addEventListener('click', async (e) => {
+    const on = e.target.dataset.on !== 'true';
+    const page = await chrome.tabs.sendMessage(tab.id, { type: 'highlight', on });
+    e.target.dataset.on = String(page.highlighted);
+    e.target.textContent = page.highlighted ? 'Hide highlight' : 'Highlight on page';
+  });
+  out.querySelector('pre.robots .hit')?.scrollIntoView({ block: 'center' });
+}
 
-  if (robotsTxtData.error) {
-    robotsStatus.textContent = 'Error';
-    robotsStatus.className = 'status-badge neutral';
-    robotsRule.textContent = 'Could not fetch robots.txt';
-    robotsRule.classList.add('empty');
-    robotsLink.classList.add('hidden');
-    return;
-  }
+function pill(level, text) {
+  return `<span class="pill ${level}">${esc(text)}</span>`;
+}
 
-  if (!robotsTxtData.text) {
-    robotsStatus.textContent = 'No file';
-    robotsStatus.className = 'status-badge neutral';
-    robotsRule.textContent = 'No robots.txt found';
-    robotsRule.classList.add('empty');
-    robotsLink.href = `${currentOrigin}/robots.txt`;
-    return;
-  }
+function robotsSection(r, robots) {
+  const t = r.robotsTxt;
+  let status;
+  if (t.outcome === 'unreachable') status = pill('blocked', t.httpStatus ? `HTTP ${t.httpStatus}` : 'Unreachable');
+  else if (t.outcome === 'missing') status = pill('neutral', `None (HTTP ${t.httpStatus})`);
+  else status = t.allowed ? pill('ok', 'Allowed') : pill('blocked', 'Disallowed');
 
-  const urlPath = new URL(currentUrl).pathname + new URL(currentUrl).search;
-  const result = checkUrl(robotsTxtData.text, ua, urlPath);
-
-  robotsStatus.textContent = result.allowed ? 'Allowed' : 'Disallowed';
-  robotsStatus.className = `status-badge ${result.allowed ? 'allowed' : 'disallowed'}`;
-
-  if (result.matchingRule) {
-    robotsRule.textContent = `${result.matchingRule.type}: ${result.matchingRule.path}`;
-    robotsRule.classList.remove('empty');
+  let detail;
+  if (t.outcome === 'ok') {
+    const rule = t.rule ? `<code>${esc(t.rule.type === 'allow' ? 'Allow' : 'Disallow')}: ${esc(t.rule.path)}</code> (line ${t.rule.line})` : 'No rule matches';
+    detail = `<dl><dt>Group</dt><dd>${t.agent ? `<code>User-agent: ${esc(t.agent)}</code>` : 'No group applies'}</dd><dt>Rule</dt><dd>${rule}</dd></dl>`;
+  } else if (t.outcome === 'missing') {
+    detail = '<p class="muted">No robots.txt: everything is allowed.</p>';
   } else {
-    robotsRule.textContent = 'No specific rule (allowed by default)';
-    robotsRule.classList.add('empty');
+    detail = `<p class="muted">${esc(t.error ?? '')} Crawlers stop crawling the site until robots.txt answers again.</p>`;
   }
 
-  robotsLink.href = `${currentOrigin}/robots.txt`;
-  robotsLink.classList.remove('hidden');
+  const sitemaps = t.sitemaps?.length
+    ? `<details><summary>${t.sitemaps.length} sitemap${t.sitemaps.length > 1 ? 's' : ''}</summary>${t.sitemaps.map((s) => `<div class="url"><a href="${esc(s)}" target="_blank">${esc(s)}</a></div>`).join('')}</details>`
+    : '';
 
-  // Full robots.txt with highlighting
-  const lines = robotsTxtData.text.split('\n');
-  robotsFullText.innerHTML = '';
-  lines.forEach((line, i) => {
-    const lineNum = i + 1;
-    const span = document.createElement('span');
-    span.textContent = line + '\n';
-    if (result.matchingRule && lineNum === result.matchingRule.line) {
-      span.className = 'highlight';
-    }
-    robotsFullText.appendChild(span);
-  });
+  let file = '';
+  if (robots?.text) {
+    const groupLines = new Set(t.groupLines ?? []);
+    file = `<details${t.rule ? ' open' : ''}><summary>robots.txt</summary><pre class="robots">${robots.text
+      .split(/\r\n|\r|\n/)
+      .map((line, i) => `<span class="${t.rule?.line === i + 1 ? 'hit' : groupLines.has(i + 1) ? 'group' : ''}"><i>${i + 1}</i>${esc(line)}</span>`)
+      .join('')}</pre></details>`;
+  }
 
-  // Scroll relevant user-agent block into view when details opened
-  const details = robotsFullText.closest('details');
-  details.addEventListener('toggle', () => {
-    if (details.open) {
-      // Find the user-agent line for the matched group and scroll to it
-      if (result.group) {
-        const uaLine = findGroupStartLine(robotsTxtData.text, result.group);
-        if (uaLine) {
-          const spans = robotsFullText.querySelectorAll('span');
-          if (spans[uaLine - 1]) spans[uaLine - 1].scrollIntoView({ block: 'start' });
-          return;
-        }
-      }
-      const hl = robotsFullText.querySelector('.highlight');
-      if (hl) hl.scrollIntoView({ block: 'center' });
-    }
-  }, { once: false });
+  return `<section><h2><a href="${esc(t.url)}" target="_blank">robots.txt</a>${status}</h2>${detail}${sitemaps}${file}</section>`;
 }
 
-// --- Render: Meta Robots ---
-
-function renderMetaSection() {
-  const ua = getSelectedUA().toLowerCase();
-  metaPills.innerHTML = '';
-  metaSource.textContent = '';
-
-  if (!pageData || pageData.error) {
-    metaPills.innerHTML = '<span class="text-muted">Could not read page content</span>';
-    return;
-  }
-
-  // Filter tags relevant to selected UA: "robots" applies to all, plus agent-specific
-  const relevant = pageData.metaTags.filter(
-    (t) => t.name.toLowerCase() === 'robots' || t.name.toLowerCase() === ua
-  );
-
-  if (relevant.length === 0) {
-    metaPills.innerHTML = '<span class="text-muted">No meta robots tags found</span>';
-    return;
-  }
-
-  // Collect all directives
-  const allDirectives = [];
-  relevant.forEach((tag) => {
-    allDirectives.push(...parseDirectives(tag.content));
-  });
-
-  allDirectives.forEach(({ directive, color }) => {
-    const pill = document.createElement('span');
-    pill.className = `pill ${color}`;
-    pill.textContent = directive;
-    metaPills.appendChild(pill);
-  });
-
-  // Show raw HTML
-  metaSource.textContent = pageData.metaTags.map((t) => t.html).join('\n');
+function directivesPill(directives) {
+  const set = new Set(directives);
+  const noindex = set.has('noindex') || set.has('none');
+  const nofollow = set.has('nofollow') || set.has('none');
+  if (noindex && nofollow) return pill('warning', 'noindex, nofollow');
+  if (noindex) return pill('warning', 'noindex');
+  if (nofollow) return pill('warning', 'nofollow');
+  return pill('ok', directives.length ? 'Index' : 'None');
 }
 
-// --- Render: X-Robots-Tag ---
-
-function renderXRobotsSection() {
-  xRobotsPills.innerHTML = '';
-  xRobotsHeaders.innerHTML = '';
-
-  if (headerData.error) {
-    xRobotsPills.innerHTML = '<span class="text-muted">Could not fetch headers</span>';
-    return;
-  }
-
-  if (headerData.xRobotsTag.length === 0) {
-    xRobotsPills.innerHTML = '<span class="text-muted">No X-Robots-Tag header found</span>';
-  } else {
-    headerData.xRobotsTag.forEach((value) => {
-      parseDirectives(value).forEach(({ directive, color }) => {
-        const pill = document.createElement('span');
-        pill.className = `pill ${color}`;
-        pill.textContent = directive;
-        xRobotsPills.appendChild(pill);
-      });
-    });
-  }
-
-  // Full headers with X-Robots-Tag highlighted
-  headerData.allHeaders.forEach(([key, value]) => {
-    const line = `${key}: ${value}\n`;
-    const span = document.createElement('span');
-    span.textContent = line;
-    if (key.toLowerCase() === 'x-robots-tag') {
-      span.className = 'highlight';
-    }
-    xRobotsHeaders.appendChild(span);
-  });
+function metaSection(r) {
+  const body = r.meta.sources.length
+    ? `<dl>${r.meta.sources.map((s) => `<dt>${esc(s.name)}</dt><dd><code>${esc(s.content)}</code></dd>`).join('')}</dl>`
+    : '<p class="muted">No robots meta tags for this crawler.</p>';
+  return `<section><h2>Meta robots${directivesPill(r.meta.directives)}</h2>${body}</section>`;
 }
 
-// --- Render: Canonical ---
-
-function renderCanonicalSection() {
-  canonicalDetails.innerHTML = '';
-
-  const htmlCanonical = pageData?.htmlCanonical || null;
-  const httpCanonical = headerData?.canonicalUrl || null;
-
-  if (!htmlCanonical && !httpCanonical) {
-    const hasError = pageData?.error || headerData?.error;
-    if (hasError) {
-      canonicalStatus.textContent = 'Error';
-      canonicalStatus.className = 'status-badge neutral';
-      const msgs = [];
-      if (pageData?.error) msgs.push('Could not read page content');
-      if (headerData?.error) msgs.push('Could not fetch headers');
-      canonicalDetails.innerHTML = `<span class="text-muted">${msgs.join('. ')}</span>`;
-      return;
-    }
-    canonicalStatus.textContent = 'None';
-    canonicalStatus.className = 'status-badge match';
-    canonicalDetails.innerHTML = '<span class="text-muted">No canonical tag found</span>';
-    return;
+function headerSection(r) {
+  const h = r.header;
+  if (!h.known) {
+    return `<section><h2>X-Robots-Tag${pill('neutral', 'Unknown')}</h2><p class="muted">Response headers weren't captured for this page. Reload the page to see them.</p></section>`;
   }
-
-  // Normalize for comparison
-  const normalize = (url) => {
-    try {
-      return new URL(url, currentUrl).href;
-    } catch {
-      return url;
-    }
-  };
-
-  const canonicals = [];
-  if (htmlCanonical) canonicals.push({ source: 'HTML', url: normalize(htmlCanonical) });
-  if (httpCanonical) canonicals.push({ source: 'HTTP', url: normalize(httpCanonical) });
-
-  const currentNorm = normalize(currentUrl);
-  const hasMismatch = canonicals.some((c) => c.url !== currentNorm);
-  const hasConflict = canonicals.length === 2 && canonicals[0].url !== canonicals[1].url;
-
-  if (hasMismatch || hasConflict) {
-    canonicalStatus.textContent = 'Mismatch';
-    canonicalStatus.className = 'status-badge mismatch';
-  } else {
-    canonicalStatus.textContent = 'Match';
-    canonicalStatus.className = 'status-badge match';
-  }
-
-  // Current URL row
-  const currentRow = document.createElement('div');
-  currentRow.className = 'canonical-row';
-  currentRow.innerHTML = `<span class="canonical-source">Page</span><span class="canonical-url">${escapeHtml(currentUrl)}</span>`;
-  canonicalDetails.appendChild(currentRow);
-
-  canonicals.forEach(({ source, url }) => {
-    const row = document.createElement('div');
-    row.className = 'canonical-row';
-    row.innerHTML = `<span class="canonical-source">${source}</span><span class="canonical-url">${escapeHtml(url)}</span>`;
-    canonicalDetails.appendChild(row);
-  });
+  const values = h.allValues.length
+    ? `<dl>${h.allValues.map((v) => `<dt>value</dt><dd><code>${esc(v)}</code></dd>`).join('')}</dl>`
+    : '<p class="muted">No X-Robots-Tag header.</p>';
+  const redirects = h.redirects.length
+    ? `<details><summary>${h.redirects.length} redirect${h.redirects.length > 1 ? 's' : ''}</summary>${h.redirects.map((x) => `<div class="url">${x.statusCode} ${esc(x.from)} → ${esc(x.to)}</div>`).join('')}</details>`
+    : '';
+  const status = h.statusCode >= 200 && h.statusCode < 300 ? '' : ` ${pill('warning', `HTTP ${h.statusCode}`)}`;
+  return `<section><h2>X-Robots-Tag<span>${directivesPill(h.directives)}${status}</span></h2>${values}${redirects}</section>`;
 }
 
-// --- Render: AI Bots ---
-
-function renderAiSection() {
-  aiGrid.innerHTML = '';
-
-  if (!robotsTxtData.text) {
-    aiGrid.innerHTML = '<span class="text-muted">No robots.txt to check</span>';
-    return;
-  }
-
-  const results = checkAiBots(robotsTxtData.text);
-  const companies = groupByCompany(results);
-
-  companies.forEach(({ company, bots, blockedCount, totalCount }) => {
-    const card = document.createElement('div');
-    card.className = 'ai-company';
-
-    const header = document.createElement('div');
-    header.className = 'ai-company-header';
-    header.innerHTML = `
-      <span class="ai-company-name">${escapeHtml(company)}</span>
-      <span class="ai-company-summary">${blockedCount}/${totalCount} blocked</span>
-    `;
-    card.appendChild(header);
-
-    bots.forEach((bot) => {
-      const row = document.createElement('div');
-      row.className = 'ai-bot-row';
-      row.innerHTML = `
-        <span class="ai-bot-name">${escapeHtml(bot.name)}</span>
-        <span class="ai-bot-type">${escapeHtml(bot.type)}</span>
-        <span class="ai-bot-status ${bot.blocked ? 'blocked' : 'allowed-bot'}">${bot.blocked ? 'Blocked' : 'Allowed'}</span>
-      `;
-      card.appendChild(row);
-    });
-
-    aiGrid.appendChild(card);
-  });
+function canonicalSection(r) {
+  const c = r.canonical;
+  const status = c.target === null ? pill('neutral', 'None') : c.self ? pill('ok', 'Self') : pill('warning', 'Other URL');
+  const rows = [
+    ...c.html.map((u) => `<dt>HTML</dt><dd class="url"><a href="${esc(u)}" target="_blank">${esc(u)}</a></dd>`),
+    ...c.header.map((u) => `<dt>Link header</dt><dd class="url"><a href="${esc(u)}" target="_blank">${esc(u)}</a></dd>`),
+  ];
+  const body = rows.length ? `<dl>${rows.join('')}</dl>` : '<p class="muted">No canonical tag or Link header.</p>';
+  return `<section><h2>Canonical${status}</h2>${body}</section>`;
 }
 
-// --- Utilities ---
-
-function findGroupStartLine(robotsTxt, group) {
-  const lines = robotsTxt.split('\n');
-  for (let i = 0; i < lines.length; i++) {
-    const stripped = lines[i].replace(/#.*$/, '').trim().toLowerCase();
-    const match = stripped.match(/^user-agent:\s*(.*)$/);
-    if (match && group.agents.includes(match[1].trim())) {
-      return i + 1;
-    }
-  }
-  return null;
+function linksSection(r) {
+  const l = r.links;
+  const status = l.nofollow ? pill('warning', `${l.nofollow} nofollow`) : pill('ok', 'All followed');
+  return `<section><h2>Links${status}</h2><div class="row"><span class="muted">${l.nofollow} of ${l.total} links have rel nofollow, ugc or sponsored.</span>${
+    l.nofollow ? `<button id="highlight" data-on="${l.highlighted}">${l.highlighted ? 'Hide highlight' : 'Highlight on page'}</button>` : ''
+  }</div></section>`;
 }
-
-function escapeHtml(str) {
-  const div = document.createElement('div');
-  div.textContent = str;
-  return div.innerHTML;
-}
-
-// --- Boot ---
 
 init();
