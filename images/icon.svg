@@ -1,7 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
   <rect width="128" height="128" fill="#e8710a"/>
-  <path d="M34 52h42" stroke="#fff" stroke-width="7" stroke-linecap="round"/>
-  <path d="M64 38l18 14-18 14" stroke="#fff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-  <path d="M94 76H52" stroke="#fff" stroke-width="7" stroke-linecap="round"/>
-  <path d="M64 90L46 76l18-14" stroke="#fff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <!-- antenna -->
+  <path d="M64 38V24" stroke="#fff" stroke-width="7" stroke-linecap="round"/>
+  <circle cx="64" cy="20" r="8" fill="#fff"/>
+  <!-- ears -->
+  <rect x="14" y="60" width="12" height="26" rx="5" fill="#fff"/>
+  <rect x="102" y="60" width="12" height="26" rx="5" fill="#fff"/>
+  <!-- head -->
+  <rect x="26" y="38" width="76" height="68" rx="16" fill="#fff"/>
+  <!-- eyes -->
+  <circle cx="47" cy="66" r="9" fill="#e8710a"/>
+  <circle cx="81" cy="66" r="9" fill="#e8710a"/>
+  <!-- mouth -->
+  <rect x="44" y="86" width="40" height="7" rx="3.5" fill="#e8710a"/>
 </svg>
