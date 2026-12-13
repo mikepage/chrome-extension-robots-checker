@@ -21,6 +21,20 @@ export function parseXRobotsValue(value) {
   return { agent: null, directives: splitDirectives(value) };
 }
 
+// "googlebot: noindex, bingbot: nofollow, noarchive" (headers joined by fetch) →
+// ["googlebot: noindex", "bingbot: nofollow, noarchive"]
+export function splitCombinedXRobots(value) {
+  if (!value) return [];
+  const out = [];
+  for (const part of String(value).split(',')) {
+    const m = /^\s*([a-z0-9_.-]+)\s*:/i.exec(part);
+    const startsAgent = m && !VALUED.has(m[1].toLowerCase()) && !isBareDirective(m[1]);
+    if (startsAgent || !out.length) out.push(part.trim());
+    else out[out.length - 1] += ',' + part;
+  }
+  return out.map((v) => v.trim());
+}
+
 function isBareDirective(token) {
   return ['all', 'none', 'noindex', 'nofollow', 'index', 'follow', 'noarchive', 'nosnippet', 'notranslate', 'noimageindex', 'indexifembedded'].includes(token.toLowerCase());
 }

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseRobots, isAllowed, robotsFetchOutcome } from '../src/lib/robots.js';
-import { parseXRobotsValue, headerDirectivesFor, metaDirectivesFor, effective, parseLinkCanonical, sameUrl } from '../src/lib/directives.js';
+import { splitCombinedXRobots, parseXRobotsValue, headerDirectivesFor, metaDirectivesFor, effective, parseLinkCanonical, sameUrl } from '../src/lib/directives.js';
 
 const ROBOTS = `
 # comment
@@ -123,4 +123,10 @@ test('Link header canonical', () => {
 test('sameUrl ignores the fragment only', () => {
   assert.equal(sameUrl('https://x.test/a#top', 'https://x.test/a'), true);
   assert.equal(sameUrl('https://x.test/a/', 'https://x.test/a'), false);
+});
+
+test('X-Robots-Tag headers joined by fetch are split per user-agent', () => {
+  assert.deepEqual(splitCombinedXRobots('googlebot: noindex, bingbot: nofollow, noarchive'), ['googlebot: noindex', 'bingbot: nofollow, noarchive']);
+  assert.deepEqual(splitCombinedXRobots('noindex, max-snippet: 20'), ['noindex, max-snippet: 20']);
+  assert.deepEqual(splitCombinedXRobots(null), []);
 });

@@ -13,13 +13,13 @@ Upload `robots-checker-2.0.zip` (made by `./build.sh` in the repo root).
 ```
 Robots Checker shows whether the page you are on can be crawled and indexed, and why.
 
-A badge on the toolbar gives the verdict on every page while you browse:
+Click the icon and the toolbar badge gives the verdict:
 ✓ green: crawlable and indexable
 ! amber: noindex, nofollow, a non-2xx status, or a canonical pointing to another URL
 ✕ red: blocked by robots.txt
-Hover over the icon to see the reasons.
+Hover over the icon to see the reasons. Turn on "Badge on every page" to get the verdict on every page as you browse, without clicking (this asks for access to all sites).
 
-Open the popup for the details:
+The popup shows the details:
 
 ROBOTS.TXT
 • Allowed or disallowed for the crawler you pick, with the user-agent group and the exact rule that decided it
@@ -29,8 +29,8 @@ ROBOTS.TXT
 
 META ROBOTS AND X-ROBOTS-TAG
 • <meta name="robots"> plus the crawler's own tag (googlebot, bingbot, …)
-• X-Robots-Tag from the page's real response, including values for one crawler such as "googlebot: noindex"
-• HTTP status and every redirect that led to the page
+• X-Robots-Tag, including values for one crawler such as "googlebot: noindex"
+• HTTP status, and with "Badge on every page" on, every redirect that led to the page
 
 CANONICAL
 • From <link rel="canonical"> and the HTTP Link header
@@ -43,7 +43,7 @@ CRAWLERS
 Googlebot, Googlebot-Image, Googlebot-News, Bingbot, DuckDuckBot, YandexBot, Applebot, and AI crawlers: GPTBot, OAI-SearchBot, ChatGPT-User, ClaudeBot, Claude-SearchBot, Claude-User, PerplexityBot, Meta-ExternalAgent, Google-Extended, Applebot-Extended, or any crawler (*).
 
 PRIVACY
-Everything runs in your browser. The extension sends no data anywhere, has no analytics and no remote code. The only request it makes itself is fetching robots.txt from the site you are on.
+Everything runs in your browser. The extension only accesses a site when you click its icon, unless you turn on "Badge on every page". It sends no data anywhere, has no analytics and no remote code. It only requests robots.txt and the page's headers from the site you are checking.
 
 Open source: https://github.com/mikepage/chrome-extension-robots-checker
 ```
@@ -72,29 +72,36 @@ Show whether the current web page can be crawled and indexed by search engines a
 
 **Permission justifications**
 
+activeTab
+```
+Gives access to the current tab only when the user clicks the extension's icon, to fetch that site's robots.txt and the page's response headers, and to read the page's robots meta tags and canonical links.
+```
+
+scripting
+```
+Injects the extension's own content script into the current tab after the user clicks the icon, to read robots meta tags, canonical links and the number of nofollow links. With the optional "Badge on every page" setting on, registers that same script for all pages.
+```
+
 storage
 ```
 Remembers which crawler the user selected, and caches each site's robots.txt and the current tab's response headers for the browser session so the popup and badge don't refetch them.
 ```
 
+Optional permissions (only requested when the user turns on "Badge on every page" in the popup):
+
 webRequest
 ```
-Reads the status code, X-Robots-Tag and Link headers of the page's own main-frame response, and its redirects, to show whether the page is noindex and what its canonical is. Read-only: requests are never blocked or modified.
+Optional. Reads the status code, X-Robots-Tag and Link headers of each page's own main-frame response, and its redirects. Read-only: requests are never blocked or modified.
 ```
 
 webNavigation
 ```
-Detects URL changes in single-page apps (history.pushState) so the badge and popup are updated for the new URL without a page load.
+Optional. Detects URL changes in single-page apps so the badge is updated for the new URL without a page load.
 ```
 
-scripting
+Host permissions (optional `http://*/*`, `https://*/*`)
 ```
-Injects the extension's own content script into tabs that were already open before the extension was installed or updated, so the popup can read their robots meta tags and canonical links.
-```
-
-Host permission (`<all_urls>`)
-```
-Needed on every site the user visits: to fetch that site's /robots.txt, to read the response headers of the page through webRequest, and to read robots meta tags, canonical links and nofollow links with the content script. The toolbar badge shows the verdict on every page, so access cannot be limited to a click.
+Optional, and only requested when the user turns on "Badge on every page", which shows the verdict on every page as they browse. Without it the extension only uses activeTab.
 ```
 
 **Remote code:** No, I am not using remote code.

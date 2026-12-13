@@ -1,6 +1,7 @@
 import { parseRobots, isAllowed, robotsFetchOutcome } from './lib/robots.js';
-import { metaDirectivesFor, headerDirectivesFor, effective, parseLinkCanonical, sameUrl } from './lib/directives.js';
+import { metaDirectivesFor, headerDirectivesFor, effective, parseLinkCanonical, sameUrl, splitCombinedXRobots } from './lib/directives.js';
 import { getBot, DEFAULT_BOT } from './lib/bots.js';
+import { BADGE_MODE } from './lib/badge-mode.js';
 
 const ROBOTS_TTL_MS = 5 * 60 * 1000;
 const COLORS = { ok: '#1e8e3e', warning: '#e37400', blocked: '#d93025' };
@@ -26,47 +27,110 @@ function saveNav(tabId, nav) {
 
 const MAIN = { urls: ['http://*/*', 'https://*/*'], types: ['main_frame'] };
 
-chrome.webRequest.onBeforeRequest.addListener((d) => {
-  if (d.tabId < 0) return;
-  const prev = navs.get(d.tabId);
-  // Redirect hops reuse the requestId; a new id is a new navigation.
-  if (prev?.requestId === d.requestId) return;
-  saveNav(d.tabId, { requestId: d.requestId, url: d.url, statusCode: null, xRobots: [], linkCanonical: [], redirects: [] });
-}, MAIN);
+// ---- Badge on every page (opt-in) -----------------------------------------
+// By default the extension only gets access to a tab when the user clicks its icon (activeTab).
+// "Badge on every page" asks for these optional permissions; with them granted we watch every
+// page's real response and run the content script everywhere.
 
-chrome.webRequest.onBeforeRedirect.addListener(async (d) => {
-  if (d.tabId < 0) return;
-  const nav = await getNav(d.tabId);
-  if (!nav || nav.requestId !== d.requestId) return;
-  nav.redirects.push({ from: d.url, to: d.redirectUrl, statusCode: d.statusCode });
-  saveNav(d.tabId, nav);
-}, MAIN);
+const CONTENT_SCRIPT_ID = 'robots-checker-page';
+let watching = false;
 
-chrome.webRequest.onHeadersReceived.addListener(async (d) => {
-  if (d.tabId < 0) return;
-  const nav = (await getNav(d.tabId)) ?? { requestId: d.requestId, redirects: [] };
-  if (nav.requestId !== d.requestId) return;
-  const headers = d.responseHeaders ?? [];
-  const values = (name) => headers.filter((h) => h.name.toLowerCase() === name).map((h) => h.value ?? '');
-  Object.assign(nav, {
-    url: d.url,
-    statusCode: d.statusCode,
-    xRobots: values('x-robots-tag'),
-    linkCanonical: values('link').flatMap((v) => parseLinkCanonical(v, d.url)),
+function watchResponses() {
+  if (watching || !chrome.webRequest || !chrome.webNavigation) return;
+  watching = true;
+
+  chrome.webRequest.onBeforeRequest.addListener((d) => {
+    if (d.tabId < 0) return;
+    const prev = navs.get(d.tabId);
+    // Redirect hops reuse the requestId; a new id is a new navigation.
+    if (prev?.requestId === d.requestId) return;
+    saveNav(d.tabId, { requestId: d.requestId, url: d.url, statusCode: null, xRobots: [], linkCanonical: [], redirects: [], source: 'response' });
+  }, MAIN);
+
+  chrome.webRequest.onBeforeRedirect.addListener(async (d) => {
+    if (d.tabId < 0) return;
+    const nav = await getNav(d.tabId);
+    if (!nav || nav.requestId !== d.requestId) return;
+    nav.redirects.push({ from: d.url, to: d.redirectUrl, statusCode: d.statusCode });
+    saveNav(d.tabId, nav);
+  }, MAIN);
+
+  chrome.webRequest.onHeadersReceived.addListener(async (d) => {
+    if (d.tabId < 0) return;
+    const nav = (await getNav(d.tabId)) ?? { requestId: d.requestId, redirects: [], source: 'response' };
+    if (nav.requestId !== d.requestId) return;
+    const headers = d.responseHeaders ?? [];
+    const values = (name) => headers.filter((h) => h.name.toLowerCase() === name).map((h) => h.value ?? '');
+    Object.assign(nav, {
+      url: d.url,
+      statusCode: d.statusCode,
+      xRobots: values('x-robots-tag'),
+      linkCanonical: values('link').flatMap((v) => parseLinkCanonical(v, d.url)),
+    });
+    saveNav(d.tabId, nav);
+  }, MAIN, ['responseHeaders']);
+
+  // Single-page apps change the URL without a new document: ask the page to report again.
+  chrome.webNavigation.onHistoryStateUpdated.addListener((d) => {
+    if (d.frameId !== 0) return;
+    setTimeout(() => chrome.tabs.sendMessage(d.tabId, { type: 'rescan' }).catch(() => {}), 500);
   });
-  saveNav(d.tabId, nav);
-}, MAIN, ['responseHeaders']);
+}
+
+async function badgeModeOn() {
+  return chrome.permissions.contains(BADGE_MODE);
+}
+
+async function syncBadgeMode() {
+  const on = await badgeModeOn();
+  const registered = await chrome.scripting.getRegisteredContentScripts({ ids: [CONTENT_SCRIPT_ID] });
+  if (on) {
+    watchResponses();
+    if (!registered.length) {
+      await chrome.scripting.registerContentScripts([{
+        id: CONTENT_SCRIPT_ID,
+        matches: BADGE_MODE.origins,
+        js: ['src/content.js'],
+        runAt: 'document_idle',
+        persistAcrossSessions: true,
+      }]);
+    }
+  } else if (registered.length) {
+    await chrome.scripting.unregisterContentScripts({ ids: [CONTENT_SCRIPT_ID] });
+  }
+}
+
+chrome.permissions.onAdded.addListener(() => syncBadgeMode());
+chrome.permissions.onRemoved.addListener(() => syncBadgeMode());
+chrome.runtime.onInstalled.addListener(() => syncBadgeMode());
+chrome.runtime.onStartup.addListener(() => syncBadgeMode());
+// Listeners must be added on every service worker start, not only after install.
+if (chrome.webRequest && chrome.webNavigation) watchResponses();
 
 chrome.tabs.onRemoved.addListener((tabId) => {
   navs.delete(tabId);
   chrome.storage.session.remove(`nav:${tabId}`);
 });
 
-// Single-page apps change the URL without a new document: ask the page to report again.
-chrome.webNavigation.onHistoryStateUpdated.addListener((d) => {
-  if (d.frameId !== 0) return;
-  setTimeout(() => chrome.tabs.sendMessage(d.tabId, { type: 'rescan' }).catch(() => {}), 500);
-});
+// Without badge mode there are no captured headers: fetch the page once more to read them.
+async function fetchHeaders(url) {
+  const controller = new AbortController();
+  try {
+    const res = await fetch(url, { credentials: 'include', cache: 'no-store', redirect: 'follow', signal: controller.signal });
+    controller.abort(); // headers are all we need
+    return {
+      url: res.url,
+      statusCode: res.status,
+      // fetch() joins repeated headers with ", "; split them back per user-agent.
+      xRobots: splitCombinedXRobots(res.headers.get('x-robots-tag')),
+      linkCanonical: parseLinkCanonical(res.headers.get('link'), res.url),
+      redirects: res.redirected ? [{ from: url, to: res.url, statusCode: null }] : [],
+      source: 'request',
+    };
+  } catch (e) {
+    return { url, statusCode: null, xRobots: [], linkCanonical: [], redirects: [], source: 'request', error: String(e?.message ?? e) };
+  }
+}
 
 // ---- robots.txt ----------------------------------------------------------
 
@@ -111,8 +175,12 @@ async function analyze({ tabId, page, botId, refresh = false }) {
   }
 
   // Headers: only trust them if they belong to the document now shown.
-  const nav = await getNav(tabId);
-  const headersKnown = !!nav && nav.statusCode !== null && sameUrl(nav.url, url);
+  let nav = await getNav(tabId);
+  if (!(nav && nav.statusCode !== null && sameUrl(nav.url, url)) || (refresh && nav.source === 'request')) {
+    nav = { ...(await fetchHeaders(url)), requestId: 'fetch' };
+    saveNav(tabId, nav);
+  }
+  const headersKnown = nav.statusCode !== null;
   const header = headerDirectivesFor(headersKnown ? nav.xRobots : [], bot.metaNames);
   const meta = metaDirectivesFor(page.metas, bot.metaNames);
 
@@ -157,6 +225,8 @@ async function analyze({ tabId, page, botId, refresh = false }) {
     meta: { sources: meta.sources, directives: meta.directives },
     header: {
       known: headersKnown,
+      source: nav.source,
+      error: nav.error,
       statusCode: headersKnown ? nav.statusCode : null,
       redirects: headersKnown ? nav.redirects : [],
       sources: header.sources,

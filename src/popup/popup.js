@@ -1,4 +1,5 @@
 import { BOTS, DEFAULT_BOT } from '../lib/bots.js';
+import { BADGE_MODE } from '../lib/badge-mode.js';
 
 const $ = (sel) => document.querySelector(sel);
 const out = $('#out');
@@ -18,6 +19,15 @@ async function init() {
     run(false);
   });
   $('#refresh').addEventListener('click', () => run(true));
+
+  const toggle = $('#badge-mode');
+  toggle.checked = await chrome.permissions.contains(BADGE_MODE);
+  toggle.addEventListener('change', async () => {
+    // Chrome may close the popup while it asks; the service worker picks up the change either way.
+    toggle.checked = toggle.checked
+      ? await chrome.permissions.request(BADGE_MODE)
+      : !(await chrome.permissions.remove(BADGE_MODE));
+  });
 
   if (!tab?.url || !/^https?:/.test(tab.url)) {
     out.innerHTML = '<p class="muted">Only http and https pages can be checked.</p>';
@@ -115,16 +125,19 @@ function metaSection(r) {
 function headerSection(r) {
   const h = r.header;
   if (!h.known) {
-    return `<section><h2>X-Robots-Tag${pill('neutral', 'Unknown')}</h2><p class="muted">Response headers weren't captured for this page. Reload the page to see them.</p></section>`;
+    return `<section><h2>X-Robots-Tag${pill('neutral', 'Unknown')}</h2><p class="muted">Could not read the response headers${h.error ? `: ${esc(h.error)}` : ''}.</p></section>`;
   }
+  const source = h.source === 'request'
+    ? '<p class="muted note">Read from a new request to this URL. Turn on <b>Badge on every page</b> below to see the headers and redirects of the page as it loaded.</p>'
+    : '';
   const values = h.allValues.length
     ? `<dl>${h.allValues.map((v) => `<dt>value</dt><dd><code>${esc(v)}</code></dd>`).join('')}</dl>`
     : '<p class="muted">No X-Robots-Tag header.</p>';
   const redirects = h.redirects.length
-    ? `<details><summary>${h.redirects.length} redirect${h.redirects.length > 1 ? 's' : ''}</summary>${h.redirects.map((x) => `<div class="url">${x.statusCode} ${esc(x.from)} → ${esc(x.to)}</div>`).join('')}</details>`
+    ? `<details><summary>${h.redirects.length} redirect${h.redirects.length > 1 ? 's' : ''}</summary>${h.redirects.map((x) => `<div class="url">${x.statusCode ?? ''} ${esc(x.from)} → ${esc(x.to)}</div>`).join('')}</details>`
     : '';
   const status = h.statusCode >= 200 && h.statusCode < 300 ? '' : ` ${pill('warning', `HTTP ${h.statusCode}`)}`;
-  return `<section><h2>X-Robots-Tag<span>${directivesPill(h.directives)}${status}</span></h2>${values}${redirects}</section>`;
+  return `<section><h2>X-Robots-Tag<span>${directivesPill(h.directives)}${status}</span></h2>${values}${redirects}${source}</section>`;
 }
 
 function canonicalSection(r) {

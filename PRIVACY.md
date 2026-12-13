@@ -12,24 +12,29 @@ This extension collects **no personal data**. It sends nothing to the developer 
 
 ## What the extension reads, and where it stays
 
-- **Response headers of the pages you visit** (status code, `X-Robots-Tag`, `Link`, redirects), so it can show the robots directives of the page you are on. They are kept in the browser's session storage only, per tab, and are removed when the tab closes or the browser quits.
-- **Robots-related tags in the page** (`<meta name="robots">` and similar, `<link rel="canonical">`, and the number of nofollow links). These are read on the page and never leave your browser.
+By default the extension only gets access to a tab when you click its icon (Chrome's `activeTab` permission). Then it reads:
+
 - **robots.txt of the site you are on**, cached in session storage for 5 minutes.
+- **The response headers of the current page** (status code, `X-Robots-Tag`, `Link`), by requesting the page's URL once more. Kept in session storage for that tab only, and removed when the tab closes or the browser quits.
+- **Robots-related tags in the page** (`<meta name="robots">` and similar, `<link rel="canonical">`, and the number of nofollow links). These are read on the page and never leave your browser.
 - **Your selected crawler** (for example Googlebot), stored with Chrome's sync storage.
+
+If you turn on **Badge on every page**, Chrome asks you to grant access to all sites. The extension then does the same for every page you load, and reads each page's own response headers and redirects instead of requesting the page again. Turning the setting off removes that access.
 
 ## Permissions
 
 | Permission | Purpose |
 |---|---|
-| `<all_urls>` host access | Fetch robots.txt for the site you're on, and read the response headers of the pages you visit. |
-| `webRequest` | Read the status code, X-Robots-Tag and Link headers of the page's own response, and its redirects. Read-only: requests are never blocked or changed. |
-| `webNavigation` | Re-check single-page apps when the URL changes without a page load. |
-| `scripting` | Read robots tags in tabs that were already open when the extension was installed. |
+| `activeTab` | Access to the current tab only after you click the icon. |
+| `scripting` | Read robots tags, canonical links and nofollow links in the current tab. |
 | `storage` | Remember the selected crawler and cache robots.txt and headers for the current session. |
+| Optional: access to all `http`/`https` sites | Only with **Badge on every page** on: check every page you visit. |
+| Optional: `webRequest` | Only with **Badge on every page** on: read the status code, X-Robots-Tag and Link headers of each page's own response, and its redirects. Read-only: requests are never blocked or changed. |
+| Optional: `webNavigation` | Only with **Badge on every page** on: re-check single-page apps when the URL changes without a page load. |
 
 ## Network requests
 
-The only request this extension makes itself is `GET <origin>/robots.txt` for the site you are on, sent to that site directly. No other network requests are made, and nothing is sent to any other server.
+The extension only sends requests to the site you are checking: `GET <origin>/robots.txt`, and, without **Badge on every page**, one more `GET` of the current page to read its headers. Nothing is sent to any other server.
 
 ## Third parties
 
