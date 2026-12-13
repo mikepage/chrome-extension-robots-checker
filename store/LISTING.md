@@ -28,7 +28,7 @@ ROBOTS.TXT
 • A missing robots.txt (4xx) means everything is allowed; a failing one (5xx, 429) means crawlers stop crawling the site
 
 META ROBOTS AND X-ROBOTS-TAG
-• <meta name="robots"> plus the crawler's own tag (googlebot, bingbot, …)
+• <meta name="robots"> plus the selected crawler's own tag
 • X-Robots-Tag, including values for one crawler such as "googlebot: noindex"
 • HTTP status, and with "Badge on every page" on, every redirect that led to the page
 
@@ -40,7 +40,7 @@ NOFOLLOW LINKS
 • Counts links with rel nofollow, ugc or sponsored, and outlines them on the page with one click
 
 CRAWLERS
-Googlebot, Googlebot-Image, Googlebot-News, Bingbot, DuckDuckBot, YandexBot, Applebot, and AI crawlers: GPTBot, OAI-SearchBot, ChatGPT-User, ClaudeBot, Claude-SearchBot, Claude-User, PerplexityBot, Meta-ExternalAgent, Google-Extended, Applebot-Extended, or any crawler (*).
+Pick the crawler to check for from a list of the main search engine and AI crawlers, or check for any crawler (*).
 
 PRIVACY
 Everything runs in your browser. The extension only accesses a site when you click its icon, unless you turn on "Badge on every page". It sends no data anywhere, has no analytics and no remote code. It only requests robots.txt and the page's headers from the site you are checking.
