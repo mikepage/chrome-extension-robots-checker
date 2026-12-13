@@ -1,34 +1,35 @@
 # Privacy Policy — Robots Checker
 
-**Last updated:** 2026-04-20
+**Last updated:** 2026-12-13
 
 ## Overview
 
-Robots Checker is a Chrome extension that analyzes robots.txt, meta robots tags, X-Robots-Tag headers, canonical tags, and AI bot exclusions for the current page. It does not collect, transmit, or store any user data outside of your browser.
+Robots Checker is a Chrome extension that shows whether the current page is crawlable and indexable: robots.txt, meta robots tags, X-Robots-Tag headers, canonical tags and nofollow links. It does not collect, transmit, or sell any user data. All analysis happens inside your browser.
 
 ## Data collection
 
-This extension collects **no personal data**. It does not track browsing activity, record page content, or send any information to external servers.
+This extension collects **no personal data**. It sends nothing to the developer or to any third party, and it has no analytics.
 
-## Local storage
+## What the extension reads, and where it stays
 
-This extension uses browser localStorage only to persist your user-agent preference (e.g. Googlebot vs Bingbot). No other data is stored.
+- **Response headers of the pages you visit** (status code, `X-Robots-Tag`, `Link`, redirects), so it can show the robots directives of the page you are on. They are kept in the browser's session storage only, per tab, and are removed when the tab closes or the browser quits.
+- **Robots-related tags in the page** (`<meta name="robots">` and similar, `<link rel="canonical">`, and the number of nofollow links). These are read on the page and never leave your browser.
+- **robots.txt of the site you are on**, cached in session storage for 5 minutes.
+- **Your selected crawler** (for example Googlebot), stored with Chrome's sync storage.
 
 ## Permissions
 
 | Permission | Purpose |
 |---|---|
-| `activeTab` | Read the current tab's URL when you open the popup. Grants temporary host access to fetch robots.txt and make a HEAD request for the current domain. Only the tab you interact with is accessed. |
-| `scripting` | Inject a script into the active tab to read meta robots tags and canonical link tags from the page DOM. Runs only when you open the popup. |
+| `<all_urls>` host access | Fetch robots.txt for the site you're on, and read the response headers of the pages you visit. |
+| `webRequest` | Read the status code, X-Robots-Tag and Link headers of the page's own response, and its redirects. Read-only: requests are never blocked or changed. |
+| `webNavigation` | Re-check single-page apps when the URL changes without a page load. |
+| `scripting` | Read robots tags in tabs that were already open when the extension was installed. |
+| `storage` | Remember the selected crawler and cache robots.txt and headers for the current session. |
 
 ## Network requests
 
-When you open the popup, this extension makes two requests to the current page's domain:
-
-1. `GET <origin>/robots.txt` — to fetch and parse the robots.txt file
-2. `HEAD <current-url>` — to read X-Robots-Tag and canonical Link headers
-
-No other network requests are made. No data is logged, cached, or transmitted to any third party.
+The only request this extension makes itself is `GET <origin>/robots.txt` for the site you are on, sent to that site directly. No other network requests are made, and nothing is sent to any other server.
 
 ## Third parties
 
